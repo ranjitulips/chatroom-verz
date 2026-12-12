@@ -4,9 +4,16 @@
 - `/admin` is the password-protected dashboard. It shows each visitor's IP, approximate location
   (city / region / country), OS, browser, device, timezone, language, screen size, referrer,
   arrival, chat-join and leave times, and time on site, plus the chat log with IPs, live counts and CSV export.
+- It also shows: ISP / organization and ASN, a VPN-proxy and hosting flag (from IPinfo), viewport size,
+  pixel ratio, colour depth, touch points, CPU cores, device memory, connection type / speed / round-trip time,
+  light/dark and reduced-motion settings, landing URL, UTM source / medium / campaign, how long the tab was
+  actually visible, and how many times the visitor switched away from it.
 
 The visit is recorded as soon as the link opens, before the name is entered. Location comes from the
-visitor's network (Vercel provides it), so the browser never asks for permission.
+visitor's network (Vercel provides it), and every browser detail is one the page can read without a
+permission prompt, so the browser never asks for permission. Values sent by the browser are type-checked and
+range-checked on the server; anything invalid is dropped. Device memory and connection details are only
+reported by Chromium browsers (Chrome, Edge, Samsung Internet), so they stay blank on Safari and Firefox.
 
 ## Setup (about 10 minutes, all free)
 
@@ -32,6 +39,11 @@ and turns on live updates the first time someone opens it. (`schema.sql` is incl
    | `SUPABASE_ANON_KEY` | from step 1.3 |
    | `ADMIN_USER` | your admin username |
    | `ADMIN_PASS` | a strong password |
+   | `IPINFO_TOKEN` | optional: token from https://ipinfo.io for ISP / ASN / VPN lookups |
+   | `IPINFO_PLAN` | optional: `lite` (default, free: ISP + ASN only) or `core` / `plus` (paid: adds the VPN-proxy and hosting flags) |
+
+   Without `IPINFO_TOKEN`, or if a lookup fails or takes over 1.5 s, the visit is still recorded and the ISP /
+   VPN columns stay blank.
 
 4. Click **Deploy**. Your link is `https://<project>.vercel.app`, and the admin page is `/admin`.
 
@@ -62,5 +74,6 @@ Location shows only on Vercel, because it comes from Vercel's network.
 - **Free plan pauses**: Supabase pauses free projects after a stretch with no activity. Restore the project from the dashboard.
 
 ## Privacy
-The join screen tells visitors what is logged. India's DPDP Act 2023 (and GDPR for EU visitors) expects that
+The join screen tells visitors what is logged, including that their IP address is sent to IPinfo.
+If you add new kinds of data, update that notice too. India's DPDP Act 2023 (and GDPR for EU visitors) expects that
 kind of notice for IP and location data, so keep it, and delete records you no longer need.
