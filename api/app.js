@@ -278,6 +278,8 @@ function config(req, res) {
   res.status(200).json({
     supabaseUrl: process.env.SUPABASE_URL || null,
     supabaseKey: process.env.SUPABASE_ANON_KEY || null,
+    // Microsoft Clarity project ID (public, it ships in every page that uses Clarity).
+    clarityId: /^[a-z0-9]{6,20}$/i.test(process.env.CLARITY_PROJECT_ID || '') ? process.env.CLARITY_PROJECT_ID : null,
   });
 }
 

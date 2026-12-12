@@ -67,18 +67,21 @@
     the page address and any campaign (UTM) tags in the link, and the site that sent you;
     and engagement: the times you arrive and leave, how long this tab is in view, and how often you switch away from it.
     Messages are stored.
+    This page also uses Microsoft Clarity, which records how you use the page (clicks, scrolling, mouse
+    movement and a replay of the page) and sends it to Microsoft; chat messages, names and anything you type are
+    hidden from those recordings.
   </div>
 </section>
 
 <section id="chat" class="hidden">
   <aside>
     <h3>Online — <span id="count">0</span></h3>
-    <ul id="users"></ul>
+    <ul id="users" data-clarity-mask="true"></ul>
   </aside>
   <main>
-    <header><b>Open Room</b><span id="me"></span></header>
-    <div id="msgs"></div>
-    <div id="typing"></div>
+    <header><b>Open Room</b><span id="me" data-clarity-mask="true"></span></header>
+    <div id="msgs" data-clarity-mask="true"></div>
+    <div id="typing" data-clarity-mask="true"></div>
     <form id="send">
       <input type="text" id="text" placeholder="Type a message…" maxlength="500" autocomplete="off">
       <button type="submit">Send</button>
@@ -92,6 +95,17 @@ const api = (r, data) => fetch('/api/app?r=' + r, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data || {}),
 });
 let myName = null;
+
+// 0) Public config, plus Microsoft Clarity (session replay / heatmaps) when CLARITY_PROJECT_ID is set.
+const configP = fetch('/api/app?r=config').then((r) => r.json()).catch(() => ({}));
+configP.then((cfg) => {
+  if (!cfg.clarityId) return;
+  (function (c, l, a, r, i, t, y) {
+    c[a] = c[a] || function () { (c[a].q = c[a].q || []).push(arguments); };
+    t = l.createElement(r); t.async = 1; t.src = 'https://www.clarity.ms/tag/' + i;
+    y = l.getElementsByTagName(r)[0]; y.parentNode.insertBefore(t, y);
+  })(window, document, 'clarity', 'script', cfg.clarityId);
+});
 
 // 1) Collect client details and register the visit as soon as the link is opened.
 //    Everything here is readable without any browser permission prompt.
@@ -189,7 +203,7 @@ function addSys(text) {
 let channel = null;
 let typingTimer;
 async function connectLive() {
-  const cfg = await (await fetch('/api/app?r=config')).json();
+  const cfg = await configP;
   if (!cfg.supabaseUrl || !cfg.supabaseKey) {
     addSys('Live updates are not configured (SUPABASE_URL / SUPABASE_ANON_KEY).');
     return;
