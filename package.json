@@ -1,0 +1,26 @@
+{
+  "name": "open-room",
+  "version": "1.0.0",
+  "description": "Anonymous live chat with visitor logging (Vercel + Supabase)",
+  "main": "index.js",
+  "directories": {
+    "lib": "lib"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "node local-server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "postgres": "^4.3.0",
+    "ua-parser-js": "^2.0.11"
+  },
+  "devDependencies": {
+    "express": "^5.3.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

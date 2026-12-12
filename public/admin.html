@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Admin — Open Room</title>
+<style>
+  :root { --bg:#f6f7f9; --panel:#fff; --line:#e3e6ec; --text:#14171f; --muted:#6b7385; --accent:#0f766e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  .hidden { display:none !important; }
+  input, button { font:inherit; }
+  input { padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  button { padding:10px 14px; border:0; border-radius:8px; background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--text); border:1px solid var(--line); }
+  #login { max-width:340px; margin:12vh auto; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:28px; }
+  #login h1 { margin:0 0 16px; font-size:20px; }
+  #login input { width:100%; margin-bottom:10px; }
+  #login button { width:100%; }
+  .err { color:#b91c1c; font-size:13px; min-height:1em; margin-top:8px; }
+  header { display:flex; justify-content:space-between; align-items:center; padding:14px 22px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header h1 { font-size:17px; margin:0; }
+  .wrap { padding:20px 22px; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; margin-bottom:18px; }
+  .stat { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .stat .k { font-size:12px; color:var(--muted); }
+  .stat .v { font-size:24px; font-weight:700; margin-top:4px; font-variant-numeric:tabular-nums; }
+  .tabs { display:flex; gap:8px; margin-bottom:12px; }
+  .tabs button { background:transparent; color:var(--muted); border:1px solid var(--line); }
+  .tabs button.on { background:var(--text); color:#fff; border-color:var(--text); }
+  .bar { display:flex; gap:10px; margin-bottom:12px; flex-wrap:wrap; }
+  .bar input { flex:1; min-width:200px; }
+  .tablewrap { background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:auto; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); white-space:nowrap; vertical-align:top; }
+  th { position:sticky; top:0; background:#fafbfc; font-weight:600; color:var(--muted); font-size:12px; }
+  tr:hover td { background:#fafbfc; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#cbd2dc; margin-right:6px; }
+  .dot.on { background:#16a34a; }
+  .sub { color:var(--muted); font-size:12px; }
+  .ua { max-width:280px; overflow:hidden; text-overflow:ellipsis; }
+  td.msg { white-space:normal; max-width:520px; }
+</style>
+</head>
+<body>
+
+<section id="login">
+  <h1>Admin login</h1>
+  <form id="loginForm">
+    <input id="u" placeholder="Username" autocomplete="username" required>
+    <input id="p" type="password" placeholder="Password" autocomplete="current-password" required>
+    <button type="submit">Sign in</button>
+    <div class="err" id="loginErr"></div>
+  </form>
+</section>
+
+<section id="dash" class="hidden">
+  <header>
+    <h1>Open Room — Visitors</h1>
+    <div style="display:flex; gap:8px">
+      <a href="/api/app?r=admin/export"><button class="ghost">Export CSV</button></a>
+      <button class="ghost" id="logout">Log out</button>
+    </div>
+  </header>
+  <div class="wrap">
+    <div class="stats">
+      <div class="stat"><div class="k">In chat now</div><div class="v" id="s1">–</div></div>
+      <div class="stat"><div class="k">On page now</div><div class="v" id="s2">–</div></div>
+      <div class="stat"><div class="k">Visits today</div><div class="v" id="s3">–</div></div>
+      <div class="stat"><div class="k">Total visits</div><div class="v" id="s4">–</div></div>
+      <div class="stat"><div class="k">Joined chat</div><div class="v" id="s5">–</div></div>
+      <div class="stat"><div class="k">Messages</div><div class="v" id="s6">–</div></div>
+    </div>
+
+    <div class="tabs">
+      <button class="on" data-tab="visits">Visitors</button>
+      <button data-tab="messages">Chat log</button>
+    </div>
+
+    <div id="tab-visits">
+      <div class="bar">
+        <input id="search" placeholder="Search name, IP, city, country, OS, browser…">
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr>
+            <th>Name</th><th>IP</th><th>Location</th><th>OS / Browser</th><th>Device</th>
+            <th>Arrived</th><th>Joined chat</th><th>Left</th><th>Time on site</th><th>Timezone / Lang</th><th>Screen</th><th>Referrer</th><th>User agent</th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="tab-messages" class="hidden">
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Time</th><th>Name</th><th>IP</th><th>Message</th></tr></thead>
+          <tbody id="mrows"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let timer;
+
+const dt = (iso) => iso ? new Date(iso).toLocaleString() : '—';
+function dur(a, b, online) {
+  if (!a) return '—';
+  const end = b ? new Date(b) : (online ? new Date() : null);
+  if (!end) return '—';
+  let s = Math.max(0, Math.round((end - new Date(a)) / 1000));
+  const h = Math.floor(s / 3600); s %= 3600; const m = Math.floor(s / 60); s %= 60;
+  return (h ? h + 'h ' : '') + (m || h ? m + 'm ' : '') + s + 's';
+}
+function cell(tr, text, cls) {
+  const td = document.createElement('td');
+  if (cls) td.className = cls;
+  td.textContent = text == null || text === '' ? '—' : text;
+  tr.appendChild(td); return td;
+}
+
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  if (r.status === 401) { showLogin(); throw new Error('unauthorized'); }
+  return r.json();
+}
+
+async function refresh() {
+  try {
+    const [stats, visits] = await Promise.all([
+      api('/api/app?r=admin/stats&tz=' + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)),
+      api('/api/app?r=admin/visits&q=' + encodeURIComponent($('search').value.trim())),
+    ]);
+    $('s1').textContent = stats.onlineNow; $('s2').textContent = stats.onPageNow;
+    $('s3').textContent = stats.visitsToday; $('s4').textContent = stats.totalVisits;
+    $('s5').textContent = stats.joinedChat; $('s6').textContent = stats.messages;
+
+    const tb = $('rows'); tb.innerHTML = '';
+    visits.forEach((v) => {
+      const tr = document.createElement('tr');
+      const n = cell(tr, '');
+      n.textContent = '';
+      const d = document.createElement('span'); d.className = 'dot' + (v.online ? ' on' : '');
+      n.append(d, document.createTextNode(v.name || '(did not join)'));
+      if (!v.name) n.classList.add('sub');
+      cell(tr, v.ip);
+      cell(tr, [v.city, v.region, v.country].filter(Boolean).join(', '));
+      cell(tr, [v.os, v.browser].filter(Boolean).join(' · '));
+      cell(tr, v.device);
+      cell(tr, dt(v.entered_at));
+      cell(tr, dt(v.joined_at));
+      cell(tr, v.online ? 'online' : dt(v.left_at));
+      cell(tr, dur(v.entered_at, v.left_at, v.online));
+      cell(tr, [v.timezone, v.language].filter(Boolean).join(' · '));
+      cell(tr, v.screen);
+      cell(tr, v.referrer, 'ua');
+      const ua = cell(tr, v.user_agent, 'ua'); ua.title = v.user_agent || '';
+      tb.appendChild(tr);
+    });
+
+    if (!$('tab-messages').classList.contains('hidden')) {
+      const msgs = await api('/api/app?r=admin/messages');
+      const mb = $('mrows'); mb.innerHTML = '';
+      msgs.forEach((m) => {
+        const tr = document.createElement('tr');
+        cell(tr, dt(m.sent_at)); cell(tr, m.name); cell(tr, m.ip); cell(tr, m.text, 'msg');
+        mb.appendChild(tr);
+      });
+    }
+  } catch (e) { /* handled in api() */ }
+}
+
+function showDash() {
+  $('login').classList.add('hidden'); $('dash').classList.remove('hidden');
+  refresh(); clearInterval(timer); timer = setInterval(refresh, 5000);
+}
+function showLogin() {
+  clearInterval(timer);
+  $('dash').classList.add('hidden'); $('login').classList.remove('hidden');
+}
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('loginErr').textContent = '';
+  const r = await fetch('/api/app?r=admin/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: $('u').value, password: $('p').value }),
+  });
+  const j = await r.json();
+  if (!r.ok) { $('loginErr').textContent = j.error || 'Login failed'; return; }
+  $('p').value = ''; showDash();
+});
+
+$('logout').addEventListener('click', async () => {
+  await fetch('/api/app?r=admin/logout', { method: 'POST' }); showLogin();
+});
+
+let st; $('search').addEventListener('input', () => { clearTimeout(st); st = setTimeout(refresh, 250); });
+
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  $('tab-visits').classList.toggle('hidden', b.dataset.tab !== 'visits');
+  $('tab-messages').classList.toggle('hidden', b.dataset.tab !== 'messages');
+  refresh();
+}));
+
+fetch('/api/app?r=admin/me').then((r) => (r.ok ? showDash() : showLogin()));
+</script>
+</body>
+</html>
