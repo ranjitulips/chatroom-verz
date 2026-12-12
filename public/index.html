@@ -18,7 +18,8 @@
   input[type=text]:focus { border-color:var(--accent); }
   button { padding:12px 16px; border-radius:10px; border:0; background:var(--accent); color:#06281d; font-weight:600; cursor:pointer; }
   #join button { width:100%; margin-top:12px; }
-  .notice { margin-top:14px; font-size:12px; color:var(--muted); line-height:1.45; }
+  .notice { margin-top:14px; font-size:12px; color:var(--muted); line-height:1.45; max-height:40vh; overflow-y:auto; }
+  .notice b { color:var(--text); font-weight:600; }
   .err { color:#fca5a5; font-size:13px; margin-top:8px; min-height:1em; }
   /* Chat screen */
   #chat { flex:1; display:flex; height:100vh; }
@@ -55,8 +56,17 @@
     <div class="err" id="joinErr"></div>
   </form>
   <div class="notice">
-    For moderation and security, this site records your IP address, approximate location (from your network),
-    device and browser details, and the times you arrive and leave. Messages are stored.
+    <b>Anonymous to other chatters, not to the site.</b> Other people here see only the name you pick.
+    For moderation and security, when you open this page the site records, for its admin only:
+    your IP address and approximate location (from your network);
+    your internet provider (ISP) and network number, and whether your connection looks like a VPN, proxy or
+    data-centre/hosting network (your IP address is sent to the lookup service IPinfo to find this);
+    device and display details (OS, browser, screen and window size, pixel density, colour depth, touch support,
+    CPU cores, memory, light/dark and reduced-motion settings, language and timezone);
+    network details (connection type and speed);
+    the page address and any campaign (UTM) tags in the link, and the site that sent you;
+    and engagement: the times you arrive and leave, how long this tab is in view, and how often you switch away from it.
+    Messages are stored.
   </div>
 </section>
 
@@ -83,7 +93,11 @@ const api = (r, data) => fetch('/api/app?r=' + r, {
 });
 let myName = null;
 
-// 1) Collect basic client details and register the visit as soon as the link is opened.
+// 1) Collect client details and register the visit as soon as the link is opened.
+//    Everything here is readable without any browser permission prompt.
+const conn = navigator.connection || {};
+const qs = new URLSearchParams(location.search);
+const mq = (q) => window.matchMedia && window.matchMedia(q).matches;
 let visitId;
 try {
   const r = await api('visit', {
@@ -91,6 +105,22 @@ try {
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     screen: `${screen.width}x${screen.height}`,
     referrer: document.referrer || null,
+    viewportW: window.innerWidth,
+    viewportH: window.innerHeight,
+    pixelRatio: window.devicePixelRatio,
+    colorDepth: screen.colorDepth,
+    touchPoints: navigator.maxTouchPoints,
+    cpuCores: navigator.hardwareConcurrency,
+    deviceMemory: navigator.deviceMemory,          // Chromium only
+    connType: conn.effectiveType,                  // Chromium only
+    downlink: conn.downlink,
+    rtt: conn.rtt,
+    colorScheme: mq('(prefers-color-scheme: dark)') ? 'dark' : mq('(prefers-color-scheme: light)') ? 'light' : 'no-preference',
+    reducedMotion: !!mq('(prefers-reduced-motion: reduce)'),
+    landingUrl: location.href,
+    utmSource: qs.get('utm_source'),
+    utmMedium: qs.get('utm_medium'),
+    utmCampaign: qs.get('utm_campaign'),
   });
   visitId = (await r.json()).visitId;
   if (!visitId) throw new Error('no visit id');
@@ -99,12 +129,39 @@ try {
   throw e;
 }
 
-// 2) Heartbeat keeps "online" accurate; a beacon records the exact leave time.
-const beat = () => navigator.sendBeacon('/api/app?r=heartbeat', JSON.stringify({ visitId }));
+// 2) Engagement: seconds this tab was actually visible, and how often the visitor switched away.
+let visibleMs = 0;
+let visibleSince = document.visibilityState === 'visible' ? performance.now() : null;
+let awayCount = 0;
+let pendingAway = false; // tab just went hidden; counted once it's clearly a switch, not a close
+let lastHiddenAt = -1e9;
+const visibleSecs = () =>
+  Math.floor((visibleMs + (visibleSince != null ? performance.now() - visibleSince : 0)) / 1000);
+const away = () => awayCount + (pendingAway && performance.now() - lastHiddenAt >= 1000 ? 1 : 0);
+const stats = () => ({ visitId, visibleSecs: visibleSecs(), awayCount: away() });
+
+// 3) Heartbeat keeps "online" accurate and reports engagement; a beacon records the exact leave time.
+const beat = () => navigator.sendBeacon('/api/app?r=heartbeat', JSON.stringify(stats()));
 setInterval(beat, 25000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') beat(); });
-window.addEventListener('pagehide', () => navigator.sendBeacon('/api/app?r=leave', JSON.stringify({ visitId })));
-window.addEventListener('pageshow', (e) => { if (e.persisted) beat(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    if (pendingAway) { awayCount++; pendingAway = false; }
+    if (visibleSince == null) visibleSince = performance.now();
+  } else {
+    if (visibleSince != null) { visibleMs += performance.now() - visibleSince; visibleSince = null; }
+    if (!pendingAway) { pendingAway = true; lastHiddenAt = performance.now(); }
+  }
+  beat();
+});
+window.addEventListener('pagehide', () => {
+  // Closing the tab also fires "hidden" just before this; don't count that as switching away.
+  if (pendingAway && performance.now() - lastHiddenAt < 1000) pendingAway = false;
+  if (visibleSince != null) { visibleMs += performance.now() - visibleSince; visibleSince = null; }
+  navigator.sendBeacon('/api/app?r=leave', JSON.stringify(stats()));
+});
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) { if (document.visibilityState === 'visible') visibleSince = performance.now(); beat(); }
+});
 
 const fmt = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const msgs = $('msgs');

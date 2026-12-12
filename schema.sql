@@ -15,6 +15,30 @@ create table if not exists visits (
         );
         create index if not exists visits_entered_idx on visits (entered_at desc);
 
+        -- Added later: extra visitor details. "add column if not exists" keeps existing rows intact.
+        alter table visits
+          add column if not exists viewport text,
+          add column if not exists pixel_ratio real,
+          add column if not exists color_depth smallint,
+          add column if not exists touch_points smallint,
+          add column if not exists cpu_cores smallint,
+          add column if not exists device_memory real,
+          add column if not exists conn_type text,
+          add column if not exists downlink real,
+          add column if not exists rtt integer,
+          add column if not exists color_scheme text,
+          add column if not exists reduced_motion boolean,
+          add column if not exists landing_url text,
+          add column if not exists utm_source text,
+          add column if not exists utm_medium text,
+          add column if not exists utm_campaign text,
+          add column if not exists visible_secs integer,
+          add column if not exists away_count integer,
+          add column if not exists isp text,
+          add column if not exists asn text,
+          add column if not exists ip_anonymous boolean,
+          add column if not exists ip_hosting boolean;
+
         create table if not exists messages (
           id bigserial primary key,
           name text not null,

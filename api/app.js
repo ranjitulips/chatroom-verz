@@ -47,6 +47,119 @@ function geo(req) {
   };
 }
 
+// ---------- validation of browser-supplied values (never trust the client) ----------
+// Each returns the cleaned value, or null when the input is missing, the wrong type or out of range.
+function num(v, min, max, decimals = 0) {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) return null;
+  const f = 10 ** decimals;
+  return Math.round(v * f) / f;
+}
+const int = (v, min, max) => (Number.isInteger(v) && v >= min && v <= max ? v : null);
+const oneOf = (v, allowed) => (typeof v === 'string' && allowed.includes(v) ? v : null);
+const bool = (v) => (typeof v === 'boolean' ? v : null);
+// Short plain-text token such as a UTM tag: printable characters only, no control codes.
+function tag(v, max = 100) {
+  if (typeof v !== 'string') return null;
+  const s = v.trim();
+  return s && s.length <= max && !/[\u0000-\u001f\u007f]/.test(s) ? s : null;
+}
+function httpUrl(v, max = 500) {
+  if (typeof v !== 'string' || v.length > 2000) return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href.slice(0, max) : null;
+  } catch { return null; }
+}
+const DEVICE_MEMORY = [0.25, 0.5, 1, 2, 4, 8, 16, 32, 64];
+
+function clientDetails(b) {
+  const vw = int(b.viewportW, 1, 20000);
+  const vh = int(b.viewportH, 1, 20000);
+  return {
+    viewport: vw && vh ? `${vw}x${vh}` : null,
+    pixel_ratio: num(b.pixelRatio, 0.1, 10, 2),
+    color_depth: int(b.colorDepth, 1, 64),
+    touch_points: int(b.touchPoints, 0, 256),
+    cpu_cores: int(b.cpuCores, 1, 1024),
+    device_memory: DEVICE_MEMORY.includes(b.deviceMemory) ? b.deviceMemory : null,
+    conn_type: oneOf(b.connType, ['slow-2g', '2g', '3g', '4g']),
+    downlink: num(b.downlink, 0, 10000, 2),
+    rtt: int(b.rtt, 0, 60000),
+    color_scheme: oneOf(b.colorScheme, ['light', 'dark', 'no-preference']),
+    reduced_motion: bool(b.reducedMotion),
+    landing_url: httpUrl(b.landingUrl),
+    utm_source: tag(b.utmSource),
+    utm_medium: tag(b.utmMedium),
+    utm_campaign: tag(b.utmCampaign),
+  };
+}
+
+// ---------- IP intelligence (ISP, ASN, VPN/proxy/hosting) ----------
+// Uses IPinfo. Set IPINFO_TOKEN. IPINFO_PLAN=lite (free: ISP + ASN only, VPN flag stays blank)
+// or IPINFO_PLAN=core / plus (paid: adds VPN/proxy and hosting flags). Fails soft to nulls.
+const NO_INTEL = { isp: null, asn: null, ip_anonymous: null, ip_hosting: null };
+const intelCache = new Map(); // per warm instance, avoids repeat lookups for the same IP
+
+function isPublicIp(ip) {
+  if (!ip || ip === '::1' || ip === 'localhost') return false;
+  if (/^(10\.|127\.|0\.|169\.254\.|192\.168\.)/.test(ip)) return false;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)) return false;
+  if (/^(fc|fd|fe80)/i.test(ip)) return false;
+  return /^[0-9a-f.:]+$/i.test(ip);
+}
+
+function parseIntel(j) {
+  if (!j || typeof j !== 'object') return NO_INTEL;
+  const s = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
+  const b = (v) => (typeof v === 'boolean' ? v : null);
+  const asObj = j.as && typeof j.as === 'object' ? j.as : (j.asn && typeof j.asn === 'object' ? j.asn : null);
+  // Lite: { asn: "AS15169", as_name }. Core/Plus: { as: { asn, name, type }, is_anonymous, is_hosting }.
+  // Legacy ipinfo.io: { org: "AS15169 Google LLC", privacy: { vpn, proxy, tor, relay, hosting } }.
+  let asn = s(asObj ? asObj.asn : j.asn, 20);
+  let isp = s(asObj ? asObj.name : j.as_name, 200);
+  const org = s(j.org, 200);
+  if (org) {
+    const m = org.match(/^(AS\d+)\s+(.*)$/);
+    if (m) { asn = asn || m[1]; isp = isp || m[2]; } else isp = isp || org;
+  }
+  if (asn && !/^AS\d{1,10}$/i.test(asn)) asn = null;
+  let anon = b(j.is_anonymous);
+  let hosting = b(j.is_hosting);
+  const a = j.anonymous && typeof j.anonymous === 'object' ? j.anonymous : null;
+  if (a && [a.is_vpn, a.is_proxy, a.is_tor, a.is_relay].some((x) => x === true)) anon = true;
+  const p = j.privacy && typeof j.privacy === 'object' ? j.privacy : null;
+  if (p) {
+    if (anon == null) anon = [p.vpn, p.proxy, p.tor, p.relay].some((x) => x === true);
+    if (hosting == null && typeof p.hosting === 'boolean') hosting = p.hosting;
+  }
+  if (hosting == null && asObj && asObj.type === 'hosting') hosting = true;
+  // Core/Plus omit or null the flags when nothing is detected: treat as "checked, not detected".
+  const paid = j.is_anonymous !== undefined || j.is_hosting !== undefined || !!a || !!p;
+  if (paid) { if (anon == null) anon = false; if (hosting == null) hosting = false; }
+  return { isp, asn: asn ? asn.toUpperCase() : null, ip_anonymous: anon, ip_hosting: hosting };
+}
+
+async function ipIntel(ip) {
+  const token = process.env.IPINFO_TOKEN;
+  if (!token || !isPublicIp(ip)) return NO_INTEL;
+  if (intelCache.has(ip)) return intelCache.get(ip);
+  try {
+    const plan = String(process.env.IPINFO_PLAN || 'lite').toLowerCase();
+    const base = plan === 'lite' ? 'https://api.ipinfo.io/lite/' : 'https://api.ipinfo.io/lookup/';
+    const r = await fetch(base + encodeURIComponent(ip), {
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+      signal: AbortSignal.timeout(1500),
+    });
+    if (!r.ok) return NO_INTEL;
+    const out = parseIntel(await r.json());
+    if (intelCache.size > 500) intelCache.clear();
+    intelCache.set(ip, out);
+    return out;
+  } catch {
+    return NO_INTEL;
+  }
+}
+
 function getCookie(req, name) {
   const m = String(req.headers.cookie || '').match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
   return m ? decodeURIComponent(m[1]) : null;
@@ -79,10 +192,14 @@ async function visit(req, res) {
   const p = new UAParser(ua).getResult();
   const b = body(req);
   const g = geo(req);
+  const ip = clientIp(req);
+  const intel = await ipIntel(ip); // never throws; nulls on any failure
   const id = crypto.randomUUID();
   await sql`insert into visits ${sql({
     id,
-    ip: clientIp(req),
+    ip,
+    ...intel,
+    ...clientDetails(b),
     country: g.country, region: g.region, city: g.city, lat: g.lat, lon: g.lon,
     os: [p.os.name, p.os.version].filter(Boolean).join(' ') || null,
     browser: [p.browser.name, p.browser.version].filter(Boolean).join(' ') || null,
@@ -126,15 +243,33 @@ async function message(req, res) {
   res.status(200).json(m);
 }
 
+// Engagement counters only ever go up: keep the largest value seen. Visible time can't
+// exceed the time since the visit started (plus a little slack for clock skew).
+function engagementSet(sql, b) {
+  const secs = int(b.visibleSecs, 0, 7 * 24 * 3600);
+  const away = int(b.awayCount, 0, 100000);
+  return sql`
+    visible_secs = case when ${secs}::int is null then visible_secs else greatest(coalesce(visible_secs, 0),
+      least(${secs}::int, (extract(epoch from now() - entered_at) + 5)::int)) end,
+    away_count = case when ${away}::int is null then away_count
+      else greatest(coalesce(away_count, 0), ${away}::int) end`;
+}
+
 async function heartbeat(req, res) {
-  const { visitId } = body(req);
-  if (isUuid(visitId)) await db()`update visits set last_seen = now(), left_at = null where id = ${visitId}`;
+  const b = body(req);
+  if (isUuid(b.visitId)) {
+    const sql = db();
+    await sql`update visits set last_seen = now(), left_at = null, ${engagementSet(sql, b)} where id = ${b.visitId}`;
+  }
   res.status(204).end();
 }
 
 async function leave(req, res) {
-  const { visitId } = body(req);
-  if (isUuid(visitId)) await db()`update visits set left_at = now(), last_seen = now() where id = ${visitId}`;
+  const b = body(req);
+  if (isUuid(b.visitId)) {
+    const sql = db();
+    await sql`update visits set left_at = now(), last_seen = now(), ${engagementSet(sql, b)} where id = ${b.visitId}`;
+  }
   res.status(204).end();
 }
 
@@ -178,6 +313,10 @@ function logout(req, res) {
 const visitCols = (sql) => sql`
   id, name, ip, city, region, country, lat, lon, os, browser, device, user_agent,
   language, timezone, screen, referrer, entered_at, joined_at,
+  viewport, pixel_ratio, color_depth, touch_points, cpu_cores, device_memory,
+  conn_type, downlink, rtt, color_scheme, reduced_motion,
+  landing_url, utm_source, utm_medium, utm_campaign,
+  visible_secs, away_count, isp, asn, ip_anonymous, ip_hosting,
   (left_at is null and last_seen > now() - ${ONLINE_WINDOW}::interval) as online,
   case when left_at is not null then left_at
        when last_seen > now() - ${ONLINE_WINDOW}::interval then null
@@ -191,6 +330,7 @@ async function visits(req, res) {
   const rows = await sql`select ${visitCols(sql)} from visits
     where ${q} = '' or name ilike ${like} or ip ilike ${like} or city ilike ${like}
       or country ilike ${like} or os ilike ${like} or browser ilike ${like}
+      or isp ilike ${like} or asn ilike ${like} or utm_source ilike ${like} or utm_campaign ilike ${like}
     order by entered_at desc limit ${limit}`;
   res.status(200).json(rows);
 }
@@ -224,8 +364,16 @@ async function exportCsv(req, res) {
   const sql = db();
   const rows = await sql`select ${visitCols(sql)} from visits order by entered_at desc limit 100000`;
   const cols = ['name', 'ip', 'city', 'region', 'country', 'lat', 'lon', 'os', 'browser', 'device',
-    'language', 'timezone', 'screen', 'referrer', 'entered_at', 'joined_at', 'left_at', 'user_agent'];
-  const esc = (v) => (v == null ? '' : `"${(v instanceof Date ? v.toISOString() : String(v)).replace(/"/g, '""')}"`);
+    'language', 'timezone', 'screen', 'viewport', 'pixel_ratio', 'color_depth', 'touch_points',
+    'cpu_cores', 'device_memory', 'conn_type', 'downlink', 'rtt', 'color_scheme', 'reduced_motion',
+    'isp', 'asn', 'ip_anonymous', 'ip_hosting', 'referrer', 'landing_url', 'utm_source', 'utm_medium',
+    'utm_campaign', 'entered_at', 'joined_at', 'left_at', 'visible_secs', 'away_count', 'user_agent'];
+  const esc = (v) => {
+    if (v == null) return '';
+    let s = v instanceof Date ? v.toISOString() : String(v);
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s; // stop spreadsheet formula injection
+    return `"${s.replace(/"/g, '""')}"`;
+  };
   const csv = [cols.join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\n');
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="visitors.csv"');

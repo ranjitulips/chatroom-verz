@@ -80,13 +80,16 @@
 
     <div id="tab-visits">
       <div class="bar">
-        <input id="search" placeholder="Search name, IP, city, country, OS, browser…">
+        <input id="search" placeholder="Search name, IP, city, country, OS, browser, ISP, ASN, UTM…">
       </div>
       <div class="tablewrap">
         <table>
           <thead><tr>
             <th>Name</th><th>IP</th><th>Location</th><th>OS / Browser</th><th>Device</th>
-            <th>Arrived</th><th>Joined chat</th><th>Left</th><th>Time on site</th><th>Timezone / Lang</th><th>Screen</th><th>Referrer</th><th>User agent</th>
+            <th>ISP / ASN</th><th>VPN / proxy</th>
+            <th>Arrived</th><th>Joined chat</th><th>Left</th><th>Time on site</th><th>Tab visible</th><th>Switched away</th>
+            <th>Timezone / Lang</th><th>Screen</th><th>Viewport · DPR · depth</th><th>Hardware</th><th>Connection</th><th>Prefs</th>
+            <th>Referrer</th><th>Landing URL</th><th>UTM</th><th>User agent</th>
           </tr></thead>
           <tbody id="rows"></tbody>
         </table>
@@ -116,6 +119,18 @@ function dur(a, b, online) {
   let s = Math.max(0, Math.round((end - new Date(a)) / 1000));
   const h = Math.floor(s / 3600); s %= 3600; const m = Math.floor(s / 60); s %= 60;
   return (h ? h + 'h ' : '') + (m || h ? m + 'm ' : '') + s + 's';
+}
+function secs(n) {
+  const h = Math.floor(n / 3600), m = Math.floor((n % 3600) / 60), s = n % 60;
+  return (h ? h + 'h ' : '') + (m || h ? m + 'm ' : '') + s + 's';
+}
+function netFlag(v) {
+  const f = [];
+  if (v.ip_anonymous === true) f.push('VPN/proxy');
+  if (v.ip_hosting === true) f.push('hosting');
+  if (f.length) return f.join(' · ');
+  if (v.ip_anonymous === false || v.ip_hosting === false) return 'no';
+  return null; // not checked (no IPinfo token, free plan, or lookup failed)
 }
 function cell(tr, text, cls) {
   const td = document.createElement('td');
@@ -152,13 +167,24 @@ async function refresh() {
       cell(tr, [v.city, v.region, v.country].filter(Boolean).join(', '));
       cell(tr, [v.os, v.browser].filter(Boolean).join(' · '));
       cell(tr, v.device);
+      cell(tr, [v.isp, v.asn].filter(Boolean).join(' · '));
+      cell(tr, netFlag(v));
       cell(tr, dt(v.entered_at));
       cell(tr, dt(v.joined_at));
       cell(tr, v.online ? 'online' : dt(v.left_at));
       cell(tr, dur(v.entered_at, v.left_at, v.online));
+      cell(tr, v.visible_secs == null ? null : secs(v.visible_secs));
+      cell(tr, v.away_count);
       cell(tr, [v.timezone, v.language].filter(Boolean).join(' · '));
       cell(tr, v.screen);
+      cell(tr, [v.viewport, v.pixel_ratio != null && v.pixel_ratio + 'x', v.color_depth != null && v.color_depth + '-bit'].filter(Boolean).join(' · '));
+      cell(tr, [v.cpu_cores != null && v.cpu_cores + ' cores', v.device_memory != null && v.device_memory + ' GB',
+        v.touch_points != null && v.touch_points + ' touch'].filter(Boolean).join(' · '));
+      cell(tr, [v.conn_type, v.downlink != null && v.downlink + ' Mbps', v.rtt != null && v.rtt + ' ms rtt'].filter(Boolean).join(' · '));
+      cell(tr, [v.color_scheme, v.reduced_motion === true ? 'reduced motion' : null].filter(Boolean).join(' · '));
       cell(tr, v.referrer, 'ua');
+      const lu = cell(tr, v.landing_url, 'ua'); lu.title = v.landing_url || '';
+      cell(tr, [v.utm_source, v.utm_medium, v.utm_campaign].map((x) => x || '–').join(' / ').replace(/^– \/ – \/ –$/, ''));
       const ua = cell(tr, v.user_agent, 'ua'); ua.title = v.user_agent || '';
       tb.appendChild(tr);
     });
