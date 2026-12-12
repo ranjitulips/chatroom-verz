@@ -40,6 +40,7 @@ and turns on live updates the first time someone opens it. (`schema.sql` is incl
    | `ADMIN_USER` | your admin username |
    | `ADMIN_PASS` | a strong password |
    | `IPINFO_TOKEN` | optional: token from https://ipinfo.io for ISP / ASN / VPN lookups |
+   | `CLARITY_PROJECT_ID` | optional: Microsoft Clarity project ID (Clarity → Settings → Setup) to add session replays and heatmaps to the chat page. Chat text is masked from recordings. The admin page never loads Clarity. |
    | `IPINFO_PLAN` | optional: `lite` (default, free: ISP + ASN only) or `core` / `plus` (paid: adds the VPN-proxy and hosting flags) |
 
    Without `IPINFO_TOKEN`, or if a lookup fails or takes over 1.5 s, the visit is still recorded and the ISP /
